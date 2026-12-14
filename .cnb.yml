@@ -1,0 +1,68 @@
+# CNB 云原生构建流水线
+# 文档：https://docs.cnb.cool/en/build/intro.html
+# 说明：main 分支 push 触发 → 构建前后端两个镜像 → 推 CNB 制品库
+#       镜像地址使用内置变量 CNB_DOCKER_REGISTRY / CNB_REPO_SLUG_LOWERCASE 等
+#       运行时分发由 tag_deploy（见 .cnb/tag_deploy.yml）触发
+
+main:
+  push:
+    # ---------- 后端镜像 ----------
+    - name: build-backend
+      runner:
+        cpus: 4
+      docker:
+        image: docker:27-cli
+        volumes:
+          - /var/lib/docker:copy-on-write
+      stages:
+        - name: docker-login
+          script: |
+            echo "$CNB_TOKEN" | docker login "$CNB_DOCKER_REGISTRY" -u "$CNB_REPO_SLUG_LOWERCASE" --password-stdin
+        - name: build-push-backend
+          script: |
+            IMAGE="$CNB_DOCKER_REGISTRY/$CNB_REPO_SLUG_LOWERCASE/backend"
+            docker build -t "$IMAGE:$CNB_BRANCH" -t "$IMAGE:latest" ./backend
+            docker push "$IMAGE:$CNB_BRANCH"
+            docker push "$IMAGE:latest"
+
+    # ---------- 前端镜像 ----------
+    - name: build-frontend
+      runner:
+        cpus: 4
+      docker:
+        image: docker:27-cli
+        volumes:
+          - /var/lib/docker:copy-on-write
+      stages:
+        - name: docker-login
+          script: |
+            echo "$CNB_TOKEN" | docker login "$CNB_DOCKER_REGISTRY" -u "$CNB_REPO_SLUG_LOWERCASE" --password-stdin
+        - name: build-push-frontend
+          script: |
+            IMAGE="$CNB_DOCKER_REGISTRY/$CNB_REPO_SLUG_LOWERCASE/frontend"
+            docker build \
+              --build-arg BACKEND_UPSTREAM=http://travelguide-backend:8787 \
+              -t "$IMAGE:$CNB_BRANCH" -t "$IMAGE:latest" ./web
+            docker push "$IMAGE:$CNB_BRANCH"
+            docker push "$IMAGE:latest"
+
+# ---------- 部署：tag_deploy 事件（见 .cnb/tag_deploy.yml） ----------
+$:
+  tag_deploy.production:
+    - name: deploy-production
+      docker:
+        image: bitnami/kubectl:1.30
+      imports:
+        # K8s kubeconfig 存放在私密仓库文件里，CNB 会注入为环境变量
+        - https://cnb.cool/<YOUR_ORG>/<SECRET_REPO>/-/blob/main/kubeconfig.yml
+      stages:
+        - name: apply-manifests
+          script: |
+            echo "$KUBECONFIG_B64" | base64 -d > /tmp/kubeconfig
+            export KUBECONFIG=/tmp/kubeconfig
+            IMAGE_TAG="$tag_name"
+            REG="$CNB_DOCKER_REGISTRY/$CNB_REPO_SLUG_LOWERCASE"
+            kubectl -n travelguide set image deployment/travelguide-backend backend="$REG/backend:$IMAGE_TAG" --record
+            kubectl -n travelguide set image deployment/travelguide-frontend frontend="$REG/frontend:$IMAGE_TAG" --record
+            kubectl -n travelguide rollout status deployment/travelguide-backend --timeout=180s
+            kubectl -n travelguide rollout status deployment/travelguide-frontend --timeout=120s

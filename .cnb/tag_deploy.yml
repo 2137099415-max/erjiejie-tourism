@@ -1,0 +1,26 @@
+# CNB 自定义部署环境定义
+# 文档：https://docs.cnb.cool/en/build/deploy.html
+# 在仓库页面选择环境 → 部署，会触发 .cnb.yml 里对应的 tag_deploy.<env> 事件
+environments:
+  - name: staging
+    description: 预发布环境
+    env:
+      name: staging
+      tag_name: $CNB_BRANCH
+
+  - name: production
+    description: 生产环境（需审批）
+    env:
+      name: production
+      tag_name: $CNB_BRANCH
+    permissions:
+      roles:
+        - master
+        - owner
+    require:
+      # 生产发布前必须有人审批
+      - approver:
+          roles:
+            - master
+            - owner
+        title: 生产发布审批

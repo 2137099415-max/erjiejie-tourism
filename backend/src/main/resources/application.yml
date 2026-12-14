@@ -1,0 +1,28 @@
+server:
+  port: 8787
+
+spring:
+  application:
+    name: travelguide
+  jackson:
+    default-property-inclusion: non_null
+
+app:
+  tianditu:
+    key: ${TIANDITU_SERVER_KEY:}
+    timeout-ms: 15000
+  uapi:
+    base-url: https://uapis.cn/api/v1
+    key: ${UAPI_KEY:}
+    timeout-ms: 15000
+  llm:
+    base-url: ${LLM_BASE_URL:http://127.0.0.1:3425/v1}
+    key: ${LLM_API_KEY:}
+    model: ${LLM_MODEL:workbuddy/deepseek-v4.1-flash}
+    timeout-ms: 100000
+    max-attempts: 2
+
+logging:
+  level:
+    root: INFO
+    com.travelguide: INFO

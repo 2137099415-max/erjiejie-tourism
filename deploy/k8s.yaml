@@ -1,0 +1,221 @@
+# ============================================================
+# AI 旅行攻略 云原生运行时清单
+# 环境：CNB 托管的 Kubernetes（标准 K8s，可直接 kubectl apply）
+# 命名空间：travelguide
+# 用法：先创建 Secret（见 docs/DEPLOY.md），再 apply 本目录
+# ============================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: travelguide
+---
+# ------------------------------------------------------------
+# Secret：所有密钥从环境变量注入，不进镜像、不进代码
+# 换成你自己的值；CI 里可用 kubectl create secret 生成
+# ------------------------------------------------------------
+apiVersion: v1
+kind: Secret
+metadata:
+  name: travelguide-secrets
+  namespace: travelguide
+type: Opaque
+stringData:
+  TIANDITU_SERVER_KEY: "REPLACE_WITH_TIANDITU_SERVER_KEY"
+  UAPI_KEY: "REPLACE_WITH_UAPI_KEY"
+  LLM_API_KEY: "REPLACE_WITH_LLM_API_KEY"
+  LLM_BASE_URL: "https://your-llm-endpoint.example.com/v1"
+  LLM_MODEL: "workbuddy/deepseek-v4.1-flash"
+---
+# ---------------------- 后端 ----------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: travelguide-backend
+  namespace: travelguide
+  labels:
+    app: travelguide-backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: travelguide-backend
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: travelguide-backend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+      containers:
+        - name: backend
+          # CI 会用 kubectl set image 覆盖为实际制品库地址
+          image: CNB_REGISTRY/travelguide/backend:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8787
+          envFrom:
+            - secretRef:
+                name: travelguide-secrets
+          env:
+            - name: JAVA_OPTS
+              value: "-XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport"
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: travelguide-backend
+  namespace: travelguide
+spec:
+  selector:
+    app: travelguide-backend
+  ports:
+    - name: http
+      port: 8787
+      targetPort: http
+  type: ClusterIP
+---
+# ---------------------- 前端 ----------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: travelguide-frontend
+  namespace: travelguide
+  labels:
+    app: travelguide-frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: travelguide-frontend
+  template:
+    metadata:
+      labels:
+        app: travelguide-frontend
+    spec:
+      containers:
+        - name: frontend
+          image: CNB_REGISTRY/travelguide/frontend:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 80
+          env:
+            # nginx 模板把接口反代到这个集群内地址
+            - name: BACKEND_UPSTREAM
+              value: "http://travelguide-backend:8787"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: travelguide-frontend
+  namespace: travelguide
+spec:
+  selector:
+    app: travelguide-frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+  type: ClusterIP
+---
+# ---------------------- Ingress ----------------------
+# 单一入口：/ 全部打到前端，前端 nginx 再按路径把接口反代给后端
+# 需要集群有 Ingress Controller，并把 Host 改成你的域名
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: travelguide
+  namespace: travelguide
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: travelguide.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: travelguide-frontend
+                port:
+                  number: 80
+  # TLS：
+  # tls:
+  #   - hosts:
+  #       - travelguide.example.com
+  #     secretName: travelguide-tls
+---
+# ---------------------- HPA ----------------------
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: travelguide-backend
+  namespace: travelguide
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: travelguide-backend
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
