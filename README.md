@@ -1,4 +1,4 @@
-﻿# AI 旅行攻略
+# AI 旅行攻略
 
 技术栈：**Spring Boot 3.2 (Java 17)** 后端 + **React 18 + TypeScript + Vite** 前端。
 
@@ -17,8 +17,11 @@
 ```
 ai-travel-guide/
 ├── start.ps1                  一键启动
+├── .env.example               密钥模板（复制为 .env 后填值，.env 不入库）
+├── .cnb.yml                   CNB 流水线：构建两个镜像 + 部署
 ├── backend/                   Spring Boot 后端（Java 17）
 │   ├── pom.xml
+│   ├── Dockerfile             多阶段构建，非 root 运行
 │   └── src/main/
 │       ├── java/com/travelguide/
 │       │   ├── TravelGuideApplication.java
@@ -27,17 +30,22 @@ ai-travel-guide/
 │       │   ├── service/       WeatherService、TiandituService、ItineraryService
 │       │   └── web/           HealthController、MapController、WeatherController、ItineraryController
 │       └── resources/application.yml
-└── web/                       React 前端
-    ├── vite.config.ts         （/api /tile /weather 等代理到 8787）
-    └── src/
-        ├── App.tsx            主界面与生成流程
-        ├── MapView.tsx        Leaflet 地图组件
-        ├── WeatherCard.tsx    天气卡
-        ├── ItineraryList.tsx  分日行程
-        ├── api.ts             接口封装
-        ├── places.ts          地名库与识别
-        ├── types.ts           类型定义
-        └── styles.css
+├── web/                       React 前端
+│   ├── Dockerfile             npm build → nginx 托管
+│   ├── nginx.conf.template    静态托管 + 接口反代（生产唯一入口）
+│   ├── vite.config.ts         （/api /tile /weather 等代理到 8787）
+│   └── src/
+│       ├── App.tsx            主界面与生成流程
+│       ├── MapView.tsx        Leaflet 地图组件
+│       ├── WeatherCard.tsx    天气卡
+│       ├── ItineraryList.tsx  分日行程
+│       ├── api.ts             接口封装
+│       ├── places.ts          地名库与识别
+│       ├── types.ts           类型定义
+│       ├── styles.css
+│       └── effects/           界面动效组件（零外部依赖）
+├── deploy/k8s.yaml            Namespace/Secret/Deployment/Service/Ingress/HPA
+└── docs/DEPLOY.md             云原生部署指南
 ```
 
 ## 后端接口
@@ -63,7 +71,15 @@ ai-travel-guide/
 | `LLM_BASE_URL` | 模型接口地址 |
 | `LLM_MODEL` | 模型名 |
 
-`start.ps1` 里已填好，也可以手动导出：
+`start.ps1` 会读取仓库根目录的 `.env`（不存在则读当前环境变量），不再在脚本里保存任何密钥：
+
+```powershell
+Copy-Item .env.example .env
+# 编辑 .env 填入真实值，然后：
+.\start.ps1
+```
+
+手动启动时用环境变量传：
 
 ```powershell
 $env:UAPI_KEY="uapi-xxx"
@@ -71,6 +87,8 @@ $env:TIANDITU_SERVER_KEY="xxx"
 $env:LLM_API_KEY="xxx"
 java -jar backend/target/travelguide-1.0.0.jar
 ```
+
+> 密钥曾以明文写在 `start.ps1` 里并推送到公开仓库，已移除。若你拿到过旧版本，请到天地图 / UAPI 后台重置对应密钥。
 
 ## 界面效果组件
 

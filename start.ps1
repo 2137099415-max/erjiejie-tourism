@@ -4,12 +4,30 @@
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
-# ===== Secrets: server side only =====
-$env:TIANDITU_SERVER_KEY = "5c2b4bf9740d3e3a00043722968f62dc"
-$env:UAPI_KEY            = "uapi-vp1cctenV0-r9VKL3eRKLZkkdSmXOHQ_7QC0vboY"
-$env:LLM_API_KEY         = "magpie"
-$env:LLM_BASE_URL        = "http://127.0.0.1:3425/v1"
-$env:LLM_MODEL           = "workbuddy/deepseek-v4.1-flash"
+# ===== Secrets: 只从环境变量或 .env 读取，本文件不保存任何密钥 =====
+# 首次使用：复制 .env.example 为 .env，填入真实值（.env 已被 .gitignore 忽略）
+$envFile = Join-Path $root ".env"
+if (Test-Path $envFile) {
+  foreach ($line in (Get-Content $envFile)) {
+    $t = $line.Trim()
+    if (-not $t -or $t.StartsWith("#")) { continue }
+    $i = $t.IndexOf("=")
+    if ($i -lt 1) { continue }
+    $k = $t.Substring(0, $i).Trim()
+    $v = $t.Substring($i + 1).Trim().Trim('"').Trim("'")
+    if (-not [Environment]::GetEnvironmentVariable($k)) { Set-Item -Path "env:$k" -Value $v }
+  }
+}
+
+$missing = @()
+foreach ($k in @("TIANDITU_SERVER_KEY", "UAPI_KEY", "LLM_API_KEY")) {
+  if (-not [Environment]::GetEnvironmentVariable($k)) { $missing += $k }
+}
+if ($missing.Count -gt 0) {
+  Write-Host "[WARN] 缺少密钥：$($missing -join ', ')" -ForegroundColor Yellow
+  Write-Host "       复制 .env.example 为 .env 后填入真实值（.env 不会入库）" -ForegroundColor Yellow
+  Write-Host "       天地图/天气仍会启动，但相关接口会返回错误" -ForegroundColor Yellow
+}
 
 foreach ($port in @(8787, 5173)) {
   $conn = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
